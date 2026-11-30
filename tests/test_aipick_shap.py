@@ -1,4 +1,4 @@
-"""Synthetic, offline tests for AI Pick SHAP evaluation (no Databricks writes)."""
+"""Synthetic offline tests; no real customer data or remote writes."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -6,7 +6,8 @@ import pytest
 pytest.importorskip("shap")
 lgb = pytest.importorskip("lightgbm")
 from common.aipick_shap import (
-    build_top3_shap_result, calculate_test_shap, expand_reason, get_top_shap_features,
+    build_top3_shap_result, calculate_test_shap, expand_reason,
+    get_top_shap_features, iter_test_shap_batches,
 )
 
 
@@ -36,22 +37,30 @@ def fitted():
     return ranker, test, ranked
 
 
-def test_real_ranker_shap_batches_and_top3(fitted):
+def test_streaming_matches_full_reference(fitted):
     model, X, ranked = fitted
-    importance, individual = calculate_test_shap(model, X, ranked, batch_size=7)
-    reference, full = calculate_test_shap(model, X, ranked, batch_size=len(X))
+    # Retain tiny synthetic fixtures ONLY for parity testing.
+    full = next(iter_test_shap_batches(model, X, ranked, batch_size=len(X)))
+    nested, expected = build_top3_shap_result(full, list(X.columns))
+    all_batches, top3_batches = [], []
+    importance = calculate_test_shap(
+        model, X, ranked, batch_size=7,
+        on_individual_batch=all_batches.append, on_top3_batch=top3_batches.append,
+    )
+    reference = calculate_test_shap(model, X, ranked, batch_size=len(X))
     pd.testing.assert_frame_equal(importance, reference, rtol=1e-12, atol=1e-12)
-    pd.testing.assert_frame_equal(individual, full)
-    assert len(individual) == len(X)
-    assert set(importance.feature) == {"A", "PRODUCT"}
+    pd.testing.assert_frame_equal(pd.concat(all_batches, ignore_index=True), full)
+    assert max(map(len, all_batches)) <= 7
+    assert max(map(len, top3_batches)) <= 7
+    actual = pd.concat(top3_batches, ignore_index=True).sort_values(
+        ["CUST_ID", "rank"]).reset_index(drop=True)
+    pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
+    assert len(actual) == 30
+    assert (actual.groupby("CUST_ID").size() == 3).all()
+    assert len([c for c in actual if c.startswith("reason_")]) == 30
     for feature in X.columns:
         assert importance.set_index("feature").loc[feature, "mean_abs_shap"] == pytest.approx(
-            individual[f"{feature}_SHAP"].abs().mean())
-    nested, flat = build_top3_shap_result(individual, list(X.columns))
-    assert len(flat) == 30
-    assert (flat.groupby("CUST_ID").size() == 3).all()
-    assert len([c for c in flat if c.startswith("reason_")]) == 30
-    assert "recommend_reason" not in flat
+            full[f"{feature}_SHAP"].abs().mean())
     assert all(r["feature"] != "PRODUCT" and r["shap"] > 0
                for reasons in nested["recommend_reason"] for r in reasons)
 
@@ -83,3 +92,34 @@ def test_positive_reasons_and_fixed_empty_schema():
     assert flat.filter(regex="^reason_").shape == (1, 30)
     assert flat.filter(regex="^reason_").isna().all().all()
     assert flat["reason_10_shap"].dtype == float
+    _, empty = build_top3_shap_result(frame.assign(rank=4), ["A", "B", "C", "PRODUCT"])
+    assert empty.empty and list(empty.columns) == list(flat.columns)
+
+
+def test_sink_failure_propagates(fitted):
+    model, X, ranked = fitted
+    calls = 0
+
+    def fail(batch):
+        nonlocal calls
+        calls += 1
+        raise OSError("sink unavailable")
+
+    with pytest.raises(OSError, match="sink unavailable"):
+        calculate_test_shap(model, X, ranked, batch_size=7, on_top3_batch=fail)
+    assert calls == 1
+
+
+def test_generator_is_lazy_and_aggregate_only(fitted, monkeypatch):
+    import common.aipick_shap as module
+    model, X, ranked = fitted
+    iterator = iter_test_shap_batches(model, X, ranked, batch_size=7)
+    assert len(next(iterator)) == 7
+    iterator.close()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("aggregate-only path must not construct reasons")
+
+    monkeypatch.setattr(module, "build_top3_shap_result", forbidden)
+    importance = calculate_test_shap(model, X, ranked, batch_size=1)
+    assert set(importance.feature) == {"A", "PRODUCT"}
