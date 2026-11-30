@@ -5,7 +5,7 @@ from pathlib import Path
 import mlflow
 import pytest
 
-from external_utils.mlflow_tools import (
+from common.mlflow_tools import (
     get_run_summary, log_run_contents, log_training_run, select_experiment,
 )
 
@@ -84,7 +84,7 @@ def test_model_callback_and_signature(tracking, tmp_path):
     import mlflow.pyfunc
     from mlflow.models import ModelSignature
     from mlflow.types import ColSpec, Schema
-    from external_utils.mlflow_tools import download_model, read_model_signature
+    from common.mlflow_tools import download_model, read_model_signature
 
     class Identity(mlflow.pyfunc.PythonModel):
         def predict(self, context, model_input, params=None):

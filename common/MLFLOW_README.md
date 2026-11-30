@@ -2,7 +2,7 @@
 
 [Practical Databricks tutorial](mlflow_training_guide.ipynb) · [Python module](mlflow_tools.py)
 
-Target: MLflow 3.8.1, Python 3.10+. Install from the approved package source (requirements.txt). The module does not import LightGBM, XGBoost, Spark or Pandas. MLflow itself has its own dependencies. Place the entire external_utils folder on the repository/workspace import path. For VBP Databricks imports rooted under workflow, use the same workspace import layout as common/vbp_review_contract.py.
+Target: MLflow 3.8.1, Python 3.10+. Install from the approved package source (requirements.txt). The module does not import LightGBM, XGBoost, Spark or Pandas. MLflow itself has its own dependencies. Place mlflow_tools.py in the existing common package and ensure its parent is on the import path. For VBP Databricks imports rooted under workflow, use the same workspace import layout as common/vbp_review_contract.py.
 
 - select_experiment: existing experiment selection and optional artifact-root validation.
 - log_training_run: one new completed-run logging call.
